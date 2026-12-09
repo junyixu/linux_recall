@@ -2,9 +2,11 @@
 only if the app changed or the active window looks different enough from the
 last saved capture.
 
-Similarity is dHash over the active window region (see ``similarity.py``).
-Measured on this setup: identical 1.0, clock tick 0.988, one new text line
-0.977, a new paragraph 0.93, 300px scroll 0.82, unrelated content 0.6-0.73.
+Similarity is dHash over the active window region, taken from the 4x4 block
+that changed most (see ``similarity.py``), so a new line in a small input box
+counts even though the rest of the window is unchanged. On synthetic windows:
+identical 1.0, thin caret blink 0.94-0.97, a word or a line typed into a chat
+input box 0.84-0.92, one new terminal line 0.64, scroll 0.5, unrelated 0.4.
 
 Every cycle logs one line (journal) and appends one record to
 ``~/.cache/linux_recall/daemon.jsonl`` for later dedup statistics.
@@ -53,7 +55,8 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--interval", type=float, default=60, help="seconds between screenshots")
     parser.add_argument("--threshold", type=float, default=0.95,
-                        help="skip when same app and similarity >= this (0-1)")
+                        help="skip when same app and similarity >= this (0-1); similarity is that of the "
+                             "most-changed block of a 4x4 grid, so a new line in a small box counts")
     parser.add_argument("--no-ocr", dest="ocr", action="store_false")
     parser.add_argument("--ocr-timeout", type=float, default=180,
                         help="seconds per cloud OCR attempt; OCR runs in the background, so this can be long")

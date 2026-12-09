@@ -57,11 +57,11 @@ qdbus org.kde.kglobalaccel /component/net_local_linux_recall_capture_desktop \
 - `capture.py`：`take()` 和 `save()`，快捷键入口 `main()`
   - `take()`：活动窗口（约 50 ms）→ 浏览器 URL → 检查排除名单 → 截图到缓存目录（`window` 模式约 0.5 s）→ 其他应用上下文 → 计算 dHash 和屏幕缩放比
   - `save()`：把截图按屏幕缩放比缩小到逻辑分辨率后存进数据目录（`--full-res` 不缩小），写 JSON；然后用**原始分辨率**的图做 OCR，把坐标换算到保存的图片上，再写一次 JSON（`add_ocr()`，后台队列也用它）。原图由调用方处理：快捷键的 `capture()` 删掉，daemon 移进 `pending/`。快捷键在 `cloud_blocked()` 时（计量网络等）不做 OCR，用 `ocr_queue.enqueue()` 把原图交给 daemon 的队列（`ocr_queue` 导入了 `capture`，所以在函数里导入）。缩小后再 OCR，kitty 窗口会从 105 行掉到 42 行，所以一定要先用原图识别
-- `daemon.py`：每 `--interval` 秒 `take()` 一次；如果和上一次保存的是同一个程序，而且 dHash 相似度 ≥ `--threshold`，就丢弃，否则 `save(ocr=False)` 后把原图交给 `ocr_queue`。换了程序一定保存；锁屏时跳过（`org.freedesktop.ScreenSaver.GetActive`）。每轮写一行日志，并往 `daemon.jsonl` 追加一条记录，再叫醒 OCR 队列（重新检查锁屏、网络、熔断）。收到 SIGTERM 会先跑完当前这一轮
+- `daemon.py`：每 `--interval` 秒 `take()` 一次；如果和上一次保存的是同一个程序，而且 dHash 相似度（变化最大的格子）≥ `--threshold`，就丢弃，否则 `save(ocr=False)` 后把原图交给 `ocr_queue`。换了程序一定保存；锁屏时跳过（`org.freedesktop.ScreenSaver.GetActive`）。每轮写一行日志，并往 `daemon.jsonl` 追加一条记录，再叫醒 OCR 队列（重新检查锁屏、网络、熔断）。收到 SIGTERM 会先跑完当前这一轮
 - `usage.py`：读 `daemon.jsonl`，每一轮算到下一轮为止（最多 2 倍间隔中位数），按 `app` 累加；`locked` 单独列、`excluded` 合成一类（这时 `app` 是排除原因）。`--by detail` 读 keep 那轮的截图 JSON 取浏览器域名 / kitty 前台程序，`similar` 的轮次沿用同一程序上一张
 - `ocr_queue.py`：daemon 的后台 OCR 线程。只用云端（`--ocr-timeout` 默认 180 秒），从最新的一张开始；失败就熔断（暂停 1 分钟，每次翻倍，最多 30 分钟；缺 token / 401 / 403 直接 30 分钟并 `notify-send` 一次），NetworkManager `Connectivity` 不是 4 时不试，`--cloud-ocr unmetered`（默认）时计量网络上也不试。不用云端时，只在锁屏（`screen_locked()`，daemon 也用它）且接电源（`/sys/class/power_supply` 的 Mains）时用本地 OCR（4 线程；OpenVINO 2/4/8 线程每张 4.0/3.3/2.5 s、7.1/8.6/11.3 CPU-s），`fallback_reason` 记为 `cloud_blocked()` 的原因；云端只是熔断时，截图要排队超过 1 小时才用本地。识别时每 0.5 s 查一次锁屏，解锁就 kill 子进程（`ocr.Interrupted`），这张留在队列里；队列空闲（`_step()` 返回 False）时也 kill，释放内存。线程是 daemon 线程，停止时直接丢下，没做完的留在 `pending/`，下次启动接着做
 - `exclude.py`：排除名单。`take()` 拿到 KWin 状态后、调用 spectacle 之前检查活动窗口（`APPS` 按 `desktop_file`，`CAPTIONS` 按标题子串，`SITES` 按活动标签 URL 的域名，含子域名；标题有歧义时任何一个候选标签命中都算；拿不到 URL 就不排除），命中就抛 `capture.Excluded`；daemon 记为 `skip` / `reason="excluded"`，快捷键弹通知 “Not captured” 后正常退出。Spectacle 自己也在名单里（框选界面是整个桌面的静止画面）
-- `similarity.py`：16×16 dHash，相似度 = 1 − 汉明距离 / 256。实测：完全相同 1.0，时钟跳一下 0.988，多一行字 0.977，多一段 0.93，滚动 300px 0.82，内容完全不同 0.5–0.73
+- `similarity.py`：32×32 dHash（schema 15 起；之前是 16×16，长度不同时相似度算 0），分成 4×4 个 8×8 位的格子，相似度 = 1 − 变化最大那一格的不同位数 / 64。整个窗口平均的话，小输入框里多一行字整屏 16×16 hash 仍是 1.000。合成窗口实测：完全相同 1.0，细光标闪烁 0.94–0.97，输入框多一个词或一行 0.84–0.92，终端多一行 0.64，滚动 0.5，内容完全不同 0.4；终端方块光标闪烁 0.89，和打一个词分不出来（kitty 默认 15 秒后停止闪烁）
 - `kwin.py`：`get_kwin_state()` 返回活动窗口和各显示器的几何信息。用 jeepney 往 `org.kde.KWin /Scripting` 加载一段临时 KWin 脚本，脚本读 `workspace.activeWindow`、`workspace.screens` 后用 `callDBus` 回调到我们的 unique bus name，用完就 unload（和 kdotool 同一个思路，但一次调用拿全所有字段）
 - `apps/browser.py`：Plasma Browser Integration `/TabsRunner`（krunner1 接口）。把窗口标题去掉浏览器后缀，找 `relevance == 1` 且标题完全相同的标签页
 - `apps/zotero.py`：Zotero 阅读器里打开的论文。Local API（`localhost:23119/api/users/0`，只读、无需认证，要在 Zotero 设置里允许其他程序通信）没有“当前选中条目 / 当前标签页”的接口，所以解析窗口标题 `标题 - 作者 - 年份 - Zotero`，用 `qmode=titleCreatorYear` 搜索；页码来自数据目录 `~/.local/share/Zotero/storage/<附件 key>/.zotero-reader-state` 的 `pageIndex`（从 0 开始），PDF 是链接文件时也一样。`lrf` 的 `ctrl-o` 用 `zotero://open-pdf/library/items/<附件 key>?page=N` 跳到那一页
@@ -89,7 +89,7 @@ qdbus org.kde.kglobalaccel /component/net_local_linux_recall_capture_desktop \
 
 每次截图对应一个 JSON 文件，这是原始记录；以后的 SQLite FTS5 索引要能完全从这些 JSON 重建。
 
-- 顶层字段：`schema_version`（当前是 14）、`id`、`captured_at`（带时区的 ISO 8601）、`trigger`（`hotkey` / `timer` / 测试时自定义）、`screenshot`、`screens`、`window`、`browser`、`ocr`
+- 顶层字段：`schema_version`（当前是 15）、`id`、`captured_at`（带时区的 ISO 8601）、`trigger`（`hotkey` / `timer` / 测试时自定义）、`screenshot`、`screens`、`window`、`browser`、`ocr`
 - `screenshot`：`file`、`mode`、保存的 `width`/`height`、`scale`（保存的图片相对原始截图的缩放比）、`captured_width`/`captured_height`、`window_region`（只有 `fullscreen` 模式有）、`dhash`
 - `ocr`：`{engine, fallback_reason, elapsed_s, region, text, lines: [{text, score, box: 4 个角点}]}`。`box` 和 `region` 都是**保存下来的那张图片**里的像素坐标。`engine` 是实际用的引擎，`fallback_reason` 是为什么改用本地（云端失败时带上它用了多久），`elapsed_s` 只算给出结果的那个引擎（schema 14 起；之前包含失败的云端）
 - 版本变化：2 加了 `screens`，OCR 只识别活动窗口；3 加了 `window_region`、`dhash`；4 默认只截活动窗口，并且缩小保存。旧的截图是整个桌面、没有缩小，搜索和预览脚本要兼容（比如没有 `ocr.region` 时不裁剪）

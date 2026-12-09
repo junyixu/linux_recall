@@ -217,6 +217,8 @@ JSON 的主要字段：
 
 `systemd/linux-recall.service` 每分钟截一次活动窗口；如果和上一次保存的截图是同一个程序、而且画面相似度 ≥ 0.95（dHash），就不保存。锁屏时跳过。
 
+相似度不是整个窗口平均：32×32 的 dHash 分成 4×4 个格子，取变化最大的那一格（1 − 不同的位数 / 64）。这样聊天软件的小输入框里多打一行字，整个窗口几乎没变，所在那一格却会变 5–8 位，照样保存。合成窗口上的实测：完全相同 1.0，细光标闪烁 0.94–0.97，输入框里多一个词或一行 0.84–0.92，终端多一行输出 0.64，滚动 0.5，内容完全不同 0.4。终端的方块光标闪一下也会变 7 位（0.89），和打一个词分不出来；kitty 默认 15 秒后停止闪烁，所以不影响。
+
 OCR 在后台做，不会拖慢截图：
 
 - 保存时 `ocr` 先是 `null`，原始分辨率的图（约 0.35 MB，是保存下来那张的 3 倍左右）放进 `~/.cache/linux_recall/pending/`，后台线程从最新的一张开始调用云端 OCR，识别完写回 JSON 并删掉原图。daemon 重启后接着识别；最多留 1500 张，超出就删最旧的（那张的 `ocr` 保持 `null`）
@@ -243,9 +245,9 @@ journalctl --user -u linux-recall -f -o cat
 ```
 
 ```
-INFO KEEP  kitty        similarity 0.543 (threshold 0.95)  changed  [kept 2, skipped 0]
+INFO KEEP  kitty        similarity 0.516 (threshold 0.95)  changed  [kept 2, skipped 0]
 INFO SKIP  kitty        similarity 1.000 (threshold 0.95)  similar  [kept 2, skipped 1]
-INFO KEEP  firefox      similarity 0.612 (threshold 0.95)  app kitty -> firefox  [kept 3, skipped 1]
+INFO KEEP  firefox      similarity 0.422 (threshold 0.95)  app kitty -> firefox  [kept 3, skipped 1]
 INFO SKIP  screen locked  [kept 3, skipped 2]
 INFO SKIP  excluded window (org.keepassxc.KeePassXC)  [kept 3, skipped 3]
 ```
@@ -255,7 +257,7 @@ INFO SKIP  excluded window (org.keepassxc.KeePassXC)  [kept 3, skipped 3]
 **去重效果统计**：每一轮也会追加一条记录到 `~/.cache/linux_recall/daemon.jsonl`：
 
 ```json
-{"time": "2026-09-23T21:44:14+02:00", "decision": "keep", "reason": "changed", "app": "kitty", "similarity": 0.543, "threshold": 0.95, "file": ".../20260923-214413-457.json"}
+{"time": "2026-09-23T21:44:14+02:00", "decision": "keep", "reason": "changed", "app": "kitty", "similarity": 0.516, "threshold": 0.95, "file": ".../20260923-214413-457.json"}
 ```
 
 ```sh
@@ -295,7 +297,7 @@ locked                  9h55m
 
 `--by detail` 要读截图的 JSON，截图删掉了的那几轮就只按程序算。只算活动窗口在前台的时间，没锁屏但人走开了也照样算。
 
-想多保存一些，就调低 service 里的 `--threshold`；想少保存一些就调高，然后 `systemctl --user daemon-reload && systemctl --user restart linux-recall`。
+想少保存一些，就调低 service 里的 `--threshold`（比如 0.9，输入框里多一个词就不一定保存了）；想多保存一些就调高，然后 `systemctl --user daemon-reload && systemctl --user restart linux-recall`。
 
 ## 用 jq 查看
 

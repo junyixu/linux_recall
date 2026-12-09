@@ -23,7 +23,7 @@ https://github.com/user-attachments/assets/8ed5c7c4-f2be-433c-bbae-9699dce021f6
 ## Features
 
 - **Capture**: active window only, downscaled to logical pixels (about 150 KB per shot); hotkey `Meta+Alt+R` or a systemd user service every 60 s
-- **Deduplication**: same app and a perceptually similar image (dHash) → the shot is dropped; every decision is logged with its similarity score
+- **Deduplication**: same app and a perceptually similar image (dHash, compared block by block so a new line in a small input box still counts) → the shot is dropped; every decision is logged with its similarity score
 - **Time per app**: `linux-recall-usage` sums how long each app was in front from the daemon's log, per day if you like, with browsers split by site and kitty by foreground program (`--by detail`)
 - **Context per app**:
   - browsers: URL of the active tab
@@ -286,16 +286,19 @@ so a failed OCR never loses the capture.
 
 ### Deduplication: dHash
 
-`similarity.py` computes a 256-bit difference hash; similarity is 1 − Hamming distance / 256.
-Measured on this setup: identical 1.0, clock tick 0.988, one new line of text 0.977, a new paragraph 0.93,
-300 px scroll 0.82, unrelated content 0.5–0.73. The daemon drops a shot when it's the same app as the last
+`similarity.py` computes a 32×32 difference hash (1024 bits) and cuts it into a 4×4 grid of 64-bit blocks;
+similarity is 1 − the fraction of differing bits in the block that changed most. Averaged over the whole
+window, a line typed into a small chat input box barely registers (a whole-window 16×16 hash stayed at 1.000);
+in its own block it flips 5–8 of 64 bits. On synthetic windows: identical 1.0, a thin text caret blinking
+0.94–0.97, a word or a line typed into an input box 0.84–0.92, one new terminal line 0.64, scrolling 0.5,
+unrelated content 0.4. The daemon drops a shot when it's the same app as the last
 saved one and similarity ≥ `--threshold` (0.95); an app switch is always kept, and nothing is taken while the
 screen is locked or the active window is excluded (see [Privacy](#privacy)). Each cycle logs one line and appends to `~/.cache/linux_recall/daemon.jsonl`:
 
 ```
-KEEP  kitty        similarity 0.543 (threshold 0.95)  changed  [kept 2, skipped 0]
+KEEP  kitty        similarity 0.516 (threshold 0.95)  changed  [kept 2, skipped 0]
 SKIP  kitty        similarity 1.000 (threshold 0.95)  similar  [kept 2, skipped 1]
-KEEP  firefox      similarity 0.612 (threshold 0.95)  app kitty -> firefox  [kept 3, skipped 1]
+KEEP  firefox      similarity 0.422 (threshold 0.95)  app kitty -> firefox  [kept 3, skipped 1]
 ```
 
 With active use it keeps close to one shot a minute, about 10 MB per active hour.
@@ -363,7 +366,7 @@ More recipes (timelines, per-app filters, papers read, dedup statistics): [READM
 
 ```jsonc
 {
-  "schema_version": 14,
+  "schema_version": 15,
   "captured_at": "2026-09-23T20:51:42.366+02:00",
   "trigger": "timer",                                   // or "hotkey"
   "screenshot": {"file": "….webp", "mode": "window", "width": 1969, "height": 1068,

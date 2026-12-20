@@ -20,6 +20,12 @@ You can jump back to the source with one key: the web page, the PDF page in Zote
 
 https://github.com/user-attachments/assets/8ed5c7c4-f2be-433c-bbae-9699dce021f6
 
+### Agent-driven activity review
+
+Because captures are plain JSON alongside `daemon.jsonl`, a local Python script can tally app time and switches from the daemon log, strip OCR bounding boxes, filter repeating UI chrome, and deduplicate overlapping lines across frames — handing compact time-range shards to an agent (or parallel lightweight workers) to summarize your work and spot distractions:
+<img width="2160" height="1589" alt="agent-review" src="https://github.com/user-attachments/assets/71e4317f-0423-4e18-b751-5ba9b09f9a9a" />
+
+
 ## Features
 
 - **Capture**: active window only, downscaled to logical pixels (about 150 KB per shot); hotkey `Meta+Alt+R` or a systemd user service every 60 s
